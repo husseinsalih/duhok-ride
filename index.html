@@ -19,10 +19,12 @@
     [data-act=up] { right: calc(14px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
     [data-act=down] { right: calc(92px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
     #touch [data-act=reset] { right: calc(14px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); width: 48px; height: 48px; font-size: 22px; }
+    #credit { position: fixed; left: 50%; transform: translateX(-50%); top: calc(4px + env(safe-area-inset-top)); font-size: 11px; white-space: nowrap; color: #fff; text-shadow: 0 1px 3px #000; }
   </style>
 </head>
 <body>
   <div id="hud"><div id="speed">0 km/h</div><div id="keys">↑ pedal · ↓ brake · ← → steer · R restart</div></div>
+  <a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map © OpenStreetMap contributors</a>
   <div id="touch">
     <button data-act="left" aria-label="Steer left">◀&#xFE0E;</button>
     <button data-act="right" aria-label="Steer right">▶&#xFE0E;</button>

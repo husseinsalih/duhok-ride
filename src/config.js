@@ -1,6 +1,7 @@
 // All the "feel" numbers live here. Units: metres, seconds, radians.
 export const BIKE = {
-  topSpeed: 7,          // ~25 km/h
+  topSpeed: 7,          // fastest you can pedal, ~25 km/h
+  downhillSpeed: 10,    // fastest you can roll downhill
   pedalAccel: 2.2,
   drag: 0.5,            // slowing while coasting
   brakeDecel: 5,
@@ -15,5 +16,4 @@ export const BIKE = {
   maxLean: 0.18,
   bob: 0.015,
 };
-export const ROAD = { length: 500, halfWidth: 4 };
-export const LIMITS = { x: 3.6, zMin: -ROAD.length, zMax: 5 };
+export const ROAD = { halfWidth: 4 };

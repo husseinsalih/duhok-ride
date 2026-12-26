@@ -1,25 +1,12 @@
 import * as THREE from 'three';
 import { ROAD } from './config.js';
 
-const mat = (color) => new THREE.MeshLambertMaterial({ color });
+const mat = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
-// Draws many boxes in one call. Each item: [x, y, z, width, height, depth, color]
-function boxes(scene, items) {
-  const mesh = new THREE.InstancedMesh(unitBox, mat(0xffffff), items.length);
-  const o = new THREE.Object3D();
-  const c = new THREE.Color();
-  items.forEach(([x, y, z, w, h, d, color], i) => {
-    o.position.set(x, y, z);
-    o.scale.set(w, h, d);
-    o.updateMatrix();
-    mesh.setMatrixAt(i, o.matrix);
-    mesh.setColorAt(i, c.set(color));
-  });
-  scene.add(mesh);
-}
-
-export function buildWorld(scene) {
+// Builds the scenery along the street. Only the line, the slopes and the side
+// street positions are real; buildings and trees are placeholders.
+export function buildWorld(scene, street, junctions) {
   scene.background = new THREE.Color(0x9ecbf0);
   scene.fog = new THREE.Fog(0x9ecbf0, 80, 420);
   scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 2));
@@ -32,52 +19,104 @@ export function buildWorld(scene) {
   const rand = (lo, hi) => lo + ((seed = (seed * 16807) % 2147483647) / 2147483647) * (hi - lo);
   const pick = (list) => list[Math.floor(rand(0, list.length))];
 
-  const start = 40;
-  const end = -ROAD.length - 40;
-  const mid = (start + end) / 2;
-  const len = start - end;
-  const flat = [
-    [0, -0.55, mid, 600, 1, len + 400, '#b8a57e'],          // ground
-    [0, -0.04, mid, ROAD.halfWidth * 2, 0.1, len, '#44464a'], // road
-  ];
+  const start = -60;
+  const end = street.length + 60;
+  const nearJunction = (s, side, gap) => junctions.some(([at, on]) => on === side && Math.abs(at - s) < gap);
+
+  // Flat ribbons that follow the street, merged into one mesh per colour.
+  const ribbons = new Map();
+  const quad = (color, a, b, c, d) => {
+    if (!ribbons.has(color)) ribbons.set(color, []);
+    for (const [p, lift] of [a, b, c, c, b, d]) ribbons.get(color).push(p.x, p.y + lift, p.z);
+  };
+  const ribbon = (color, from, to, left, right, lift, skip) => {
+    for (let s = from; s < to; s += street.step) {
+      const next = Math.min(to, s + street.step);
+      if (skip?.(s)) continue;
+      quad(color, [street.at(s, left), lift], [street.at(s, right), lift], [street.at(next, left), lift], [street.at(next, right), lift]);
+    }
+  };
+
+  // Boxes placed by distance along the street and sideways offset, turned to face it.
   const solid = [];
+  const box = (s, offset, y, width, height, depth, color) => {
+    const p = street.at(s, offset);
+    solid.push([p.x, p.y + y, p.z, width, height, depth, color, Math.atan2(-p.tx, -p.tz)]);
+  };
+
+  ribbon('#b8a57e', start, end, -40, 40, -0.15); // ground
+  ribbon('#44464a', start, end, -ROAD.halfWidth, ROAD.halfWidth, 0.01);
+  for (let s = start; s < end; s += 6) ribbon('#f2d64b', s, s + 3, -0.08, 0.08, 0.03);
+
   for (const side of [-1, 1]) {
-    flat.push([side * 5.5, 0.05, mid, 3, 0.1, len, '#c9c3b5']);     // pavement
-    flat.push([side * 4.05, 0.09, mid, 0.15, 0.18, len, '#e8e4d8']); // kerb
-    for (let z = start; z > end; ) {
+    const gap = (s) => nearJunction(s, side, 5);
+    ribbon('#c9c3b5', start, end, side * 4, side * 7, 0.06, gap);   // pavement
+    ribbon('#e8e4d8', start, end, side * 4, side * 4.15, 0.1, gap); // kerb
+
+    for (let s = start; s < end; ) {
       const depth = rand(6, 14);
       const height = rand(4, 12);
-      const front = 7;
       const width = rand(6, 10);
-      const x = side * (front + width / 2);
-      solid.push([x, height / 2, z - depth / 2, width, height, depth, pick(['#e6d3ae', '#d9b38c', '#f0e6d2', '#c98f6b', '#b9c4c9', '#dcc07a'])]);
-      solid.push([side * (front - 0.02), 1.2, z - depth / 2, 0.1, 2.4, depth * 0.7, pick(['#3b5d73', '#6b3b32', '#2f5b45', '#555a60'])]); // shopfront
+      const mid = s + depth / 2;
+      if (junctions.some(([at, on]) => on === side && Math.abs(at - mid) < depth / 2 + 5)) { s += 2; continue; }
+      const sink = 2; // foundations, so slopes leave no gap under a wall
+      box(mid, side * (7 + width / 2), (height - sink) / 2, width, height + sink, depth, pick(['#e6d3ae', '#d9b38c', '#f0e6d2', '#c98f6b', '#b9c4c9', '#dcc07a']));
+      box(mid, side * 6.98, 1.2, 0.1, 2.4, depth * 0.7, pick(['#3b5d73', '#6b3b32', '#2f5b45', '#555a60'])); // shopfront
       for (let y = 3.6; y < height - 0.8; y += 2.6)
-        for (let dz = 1.5; dz < depth - 1; dz += 2.4)
-          solid.push([side * (front - 0.02), y, z - dz, 0.1, 1.3, 1, '#34495a']); // window
-      z -= depth + rand(0.3, 2);
+        for (let d = 1.5; d < depth - 1; d += 2.4) box(s + d, side * 6.98, y, 0.1, 1.3, 1, '#34495a'); // window
+      s += depth + rand(0.3, 2);
     }
-    for (let z = 20; z > -ROAD.length; z -= 18) {
-      solid.push([side * 6, 1.3, z, 0.25, 2.6, 0.25, '#6b4a2f']); // tree trunk
-      solid.push([side * 6, 3.1, z, 1.6, 1.4, 1.6, '#4f7d3a']);   // tree top
+    for (let s = 10; s < street.length; s += 18) {
+      if (nearJunction(s, side, 7)) continue;
+      box(s, side * 6, 1.3, 0.25, 2.6, 0.25, '#6b4a2f'); // tree trunk
+      box(s, side * 6, 3.1, 1.6, 1.4, 1.6, '#4f7d3a');   // tree top
     }
   }
-  for (let z = 30; z > end; z -= 6) flat.push([0, 0.015, z, 0.15, 0.01, 3, '#f2d64b']); // centre dashes
-  for (const z of [7, -ROAD.length - 2])
-    for (let x = -3.5; x <= 3.5; x += 1) solid.push([x, 0.5, z, 1, 1, 0.4, (x + 3.5) % 2 ? '#ffffff' : '#c0392b']); // barriers
-  boxes(scene, flat);
-  boxes(scene, solid);
 
-  // Mountains on both sides and beyond the far end.
-  const rock = new THREE.MeshLambertMaterial({ color: 0x8792a0, fog: false }); // visible past the fog
-  const peak = (x, z) => {
-    const h = rand(50, 110);
-    const m = new THREE.Mesh(new THREE.ConeGeometry(rand(60, 110), h, 7), rock);
-    m.position.set(x, h / 2 - 2, z);
+  // Side streets: a short stub of road where each one really joins.
+  for (const [s, side] of junctions) {
+    const corner = (d, off) => [street.at(s + d, side * off), 0.04];
+    quad('#4d4f53', corner(-4, 4), corner(-4, 30), corner(4, 4), corner(4, 30));
+  }
+
+  for (const s of [0, street.length])
+    for (let off = -3.5; off <= 3.5; off += 1) box(s, off, 0.5, 1, 1, 0.4, (off + 3.5) % 2 ? '#ffffff' : '#c0392b'); // barriers
+
+  for (const [color, vertices] of ribbons) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.computeVertexNormals();
+    scene.add(new THREE.Mesh(geometry, mat(color, { side: THREE.DoubleSide })));
+  }
+
+  const mesh = new THREE.InstancedMesh(unitBox, mat(0xffffff), solid.length);
+  const o = new THREE.Object3D();
+  const c = new THREE.Color();
+  solid.forEach(([x, y, z, w, h, d, color, yaw], i) => {
+    o.position.set(x, y, z);
+    o.rotation.set(0, yaw, 0);
+    o.scale.set(w, h, d);
+    o.updateMatrix();
+    mesh.setMatrixAt(i, o.matrix);
+    mesh.setColorAt(i, c.set(color));
+  });
+  scene.add(mesh);
+
+  // A ring of mountains around the street, and land far below to meet them.
+  const middle = street.at(street.length / 2);
+  const low = -20;
+  const land = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), mat('#b0a078'));
+  land.rotation.x = -Math.PI / 2;
+  land.position.set(middle.x, low, middle.z);
+  scene.add(land);
+  const rock = mat(0x8792a0, { fog: false }); // visible past the fog
+  for (let i = 0; i < 20; i++) {
+    const angle = (i / 20) * Math.PI * 2;
+    const h = rand(80, 140);
+    const m = new THREE.Mesh(new THREE.ConeGeometry(rand(90, 140), h, 7), rock);
+    m.position.set(middle.x + Math.cos(angle) * 520, low + h / 2, middle.z + Math.sin(angle) * 520);
     scene.add(m);
-  };
-  for (let z = 80; z > end - 100; z -= 90) { peak(-200, z); peak(200, z); }
-  for (let x = -150; x <= 150; x += 75) peak(x, end - 180);
+  }
 }
 
 // Handlebars, stem and front wheel. The returned group turns with the steering.
