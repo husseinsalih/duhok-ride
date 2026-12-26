@@ -1,0 +1,19 @@
+// All the "feel" numbers live here. Units: metres, seconds, radians.
+export const BIKE = {
+  topSpeed: 7,          // ~25 km/h
+  pedalAccel: 2.2,
+  drag: 0.5,            // slowing while coasting
+  brakeDecel: 5,
+  wheelbase: 1.1,
+  maxSteer: 0.6,        // handlebar angle when nearly stopped
+  steerSpeedFade: 0.13, // higher = less steering at speed (grows with speed squared)
+  steerResponse: 6,     // how fast the handlebar follows the keys
+  barrierSpeed: 2,      // speed while scraping a kerb or barrier
+  barrierDecel: 12,     // how hard a scrape slows you down to that
+  eyeHeight: 1.6,
+  lean: 0.5,            // share of the true lean angle shown by the camera
+  maxLean: 0.18,
+  bob: 0.015,
+};
+export const ROAD = { length: 500, halfWidth: 4 };
+export const LIMITS = { x: 3.6, zMin: -ROAD.length, zMax: 5 };
