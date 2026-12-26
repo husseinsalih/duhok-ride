@@ -4,12 +4,21 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Duhok Ride</title>
-  <style>body{overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;color:#fff;margin:0;font-family:system-ui,sans-serif;overflow:hidden}canvas{z-index:-1;width:100%;height:100%;position:fixed;inset:0}#hud{left:calc(16px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));text-shadow:0 1px 3px #000;position:fixed}#speed{font-size:32px;font-weight:700}#touch{display:none}.touch #touch{display:block}.touch #keys{display:none}#touch button{color:#fff;touch-action:none;background:#0006;border:2px solid #fff9;border-radius:50%;width:68px;height:68px;font-size:28px;position:fixed}#touch button.on{background:#fff6}[data-act=left]{left:calc(14px + env(safe-area-inset-left));bottom:calc(20px + env(safe-area-inset-bottom))}[data-act=right]{left:calc(92px + env(safe-area-inset-left));bottom:calc(20px + env(safe-area-inset-bottom))}[data-act=up]{right:calc(14px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom))}[data-act=down]{right:calc(92px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom))}#touch [data-act=reset]{right:calc(14px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:48px;height:48px;font-size:22px}#credit{left:50%;top:calc(4px + env(safe-area-inset-top));white-space:nowrap;color:#fff;text-shadow:0 1px 3px #000;font-size:11px;position:fixed;transform:translate(-50%)}</style>
-  <script type="module" crossorigin src="./assets/index-BGQ4H6d6.js"></script>
+  <style>body{overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;color:#fff;margin:0;font-family:system-ui,sans-serif;overflow:hidden}canvas{z-index:-1;width:100%;height:100%;position:fixed;inset:0}#hud{left:calc(16px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));text-shadow:0 1px 3px #000;position:fixed}#speed{font-size:32px;font-weight:700}#touch{display:none}.touch #touch{display:block}#touch button{color:#fff;touch-action:none;background:#0006;border:2px solid #fff9;border-radius:50%;width:68px;height:68px;font-size:28px;position:fixed}#touch button.on{background:#fff6}[data-act=left]{left:calc(14px + env(safe-area-inset-left));bottom:calc(20px + env(safe-area-inset-bottom))}[data-act=right]{left:calc(92px + env(safe-area-inset-left));bottom:calc(20px + env(safe-area-inset-bottom))}[data-act=up]{right:calc(14px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom))}[data-act=down]{right:calc(92px + env(safe-area-inset-right));bottom:calc(20px + env(safe-area-inset-bottom))}#touch [data-act=reset]{right:calc(14px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:48px;height:48px;font-size:22px}#credit{z-index:3;left:50%;top:calc(4px + env(safe-area-inset-top));white-space:nowrap;text-shadow:0 1px 3px #000;font-size:11px;position:fixed;transform:translate(-50%)}#credit a{color:#fff}#mute{right:calc(14px + env(safe-area-inset-right));top:calc(70px + env(safe-area-inset-top));background:#0006;border:2px solid #fff9;border-radius:50%;width:48px;height:48px;font-size:22px;position:fixed}#message{text-align:center;text-shadow:0 2px 8px #000;pointer-events:none;font-size:48px;font-weight:800;position:fixed;top:35%;left:0;right:0}#status{font-size:20px;font-weight:700}#screen{z-index:2;touch-action:pan-y;text-align:center;background:#000a;flex-direction:column;justify-content:center;align-items:center;gap:8px;padding:24px;display:flex;position:fixed;inset:0;overflow:auto}#screen[hidden]{display:none}#screen h1,#screen p{max-width:30em;margin:0}#kurdish{font-size:24px}#controls{opacity:.8;font-size:13px}#go{color:#222;background:#ffd23f;border:0;border-radius:30px;margin-top:8px;padding:12px 28px;font-size:20px;font-weight:700}</style>
+  <script type="module" crossorigin src="./assets/index-C_2xmA58.js"></script>
 </head>
 <body>
-  <div id="hud"><div id="speed">0 km/h</div><div id="keys">↑ pedal · ↓ brake · ← → steer · R restart</div></div>
-  <a id="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map © OpenStreetMap contributors</a>
+  <div id="hud"><div id="speed">0 km/h</div><div id="status"></div><div id="next"></div></div>
+  <div id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map © OpenStreetMap contributors</a> · <a href="./credits.html" target="_blank" rel="noopener">Photo credits</a></div>
+  <button id="mute" aria-label="Sound off or on" aria-pressed="false">🔊</button>
+  <div id="message" role="status"></div>
+  <div id="screen">
+    <h1 id="heading"></h1>
+    <p id="kurdish" lang="ku" dir="rtl"></p>
+    <p id="intro"></p>
+    <p id="controls"></p>
+    <button id="go"></button>
+  </div>
   <div id="touch">
     <button data-act="left" aria-label="Steer left">◀&#xFE0E;</button>
     <button data-act="right" aria-label="Steer right">▶&#xFE0E;</button>
