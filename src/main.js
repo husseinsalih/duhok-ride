@@ -1,23 +1,43 @@
 import * as THREE from 'three';
 import { BIKE } from './config.js';
-import { newBike, stepBike, slopeAhead } from './bike.js';
-import { createStreet } from './street.js';
-import data from './street-data.json';
-import { createCars, stepCars, hitsCar, KERB_SIDE } from './traffic.js';
-import { createActors, createMarker } from './actors.js';
-import { newRound, stepRound, nextCustomer, score } from './game.js';
-import { EN, KU } from './text.js';
+import { newBike, stepBike, slopeAhead, MARGIN } from './bike.js';
+import { loadArea, createParked, ROAD_LIFT } from './area.js';
+import data from './area.json';
+import { createRoute, createCars, stepCars, hitsCar, createWalkers, stepWalkers } from './traffic.js';
+import { createActors } from './actors.js';
+import { EN, KU, STREET_NAME } from './text.js';
 import { createSound } from './sound.js';
 import { createInput } from './input.js';
 import { buildWorld, buildHandlebars } from './world.js';
+import { installHaze, fadeShadowEdges, createEnvironment } from './sky.js';
+import { createPost } from './post.js';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const $ = (id) => document.getElementById(id);
+const phone = navigator.maxTouchPoints > 0; // phones get a lighter picture
+
+// The title card first, as building the town takes a moment.
+$('heading').textContent = EN.title;
+$('kurdish').textContent = STREET_NAME[0];
+$('intro').textContent = EN.intro;
+$('controls').textContent = phone ? EN.touch : EN.keys;
+$('go').textContent = EN.loading;
+await new Promise((done) => setTimeout(done, 30));
+
+installHaze(); // both before any material is made into a shader
+fadeShadowEdges();
+const renderer = new THREE.WebGLRenderer({ antialias: phone }); // computers smooth edges in post.js
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = !phone; // phones redraw the sun's shadows only every few metres
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-const street = createStreet(data.points, data.step);
-buildWorld(scene, street, data.junctions);
+scene.environment = createEnvironment(renderer); // the sky lights every surface
+const area = loadArea(data);
+const world = buildWorld(scene, area, { lite: phone });
+area.parked = createParked(world.parking, area.net); // the bike cannot ride through them
 
-const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 900);
+const camera = new THREE.PerspectiveCamera(70, 1, 0.3, 9000); // far enough for the mountains
 camera.rotation.order = 'YXZ';
 const rig = new THREE.Group(); // follows the bike; holds camera and handlebars
 const bars = buildHandlebars();
@@ -25,11 +45,14 @@ bars.position.set(0, BIKE.eyeHeight - 0.45, -0.6);
 rig.rotation.order = 'YXZ';
 rig.add(camera, bars);
 scene.add(rig);
+const post = phone ? null : createPost(renderer, scene, camera);
 
+let budget = 4.5e6; // the most pixels to draw; lowered if the computer cannot keep up
 const resize = () => {
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const { clientWidth: w, clientHeight: h } = renderer.domElement; // the CSS size
+  renderer.setPixelRatio(Math.min(devicePixelRatio, phone ? 1.5 : 2, Math.sqrt(budget / (w * h || 1))));
   renderer.setSize(w, h, false);
+  post?.setSize();
   camera.aspect = w / h;
   camera.fov = camera.aspect < 1 ? 90 : 70; // upright phones need a wider view
   camera.updateProjectionMatrix();
@@ -37,111 +60,88 @@ const resize = () => {
 new ResizeObserver(resize).observe(renderer.domElement); // also catches phone rotation
 resize();
 
-const spawn = (s = 8, direction = 1) => {
-  const b = newBike(street, s, direction * KERB_SIDE);
-  if (direction < 0) b.heading += Math.PI;
-  return b;
+const spawn = () => newBike(...area.start);
+// Back on the bike on the nearest street, by the right-hand kerb and facing much the same way.
+const respawn = (from) => {
+  const { segment, x, z } = area.net.nearest(from.x, from.z);
+  let { tx, tz } = segment;
+  if (-Math.sin(from.heading) * tx - Math.cos(from.heading) * tz < 0) [tx, tz] = [-tx, -tz];
+  const out = Math.max(0, Math.min(3.1, segment.half - MARGIN - 0.2));
+  return newBike(x - tz * out, z + tx * out, Math.atan2(-tx, -tz));
 };
-const cars = createCars(street.length);
-const drawActors = createActors(scene, street, cars.length);
-const sound = createSound(document.getElementById('mute'));
-const message = document.getElementById('message');
-let crashed = 0; // seconds left before getting back on the bike
+
+const routes = area.routes.map((route) => createRoute(route, area));
+const cars = createCars(routes, phone ? 260 : 170);
 let bike = spawn();
+const walkers = createWalkers(routes, phone ? 24 : 40, bike);
+const drawActors = createActors(scene, area, cars.length, walkers.length, { casts: !phone });
+world.surround(bike.x, bike.z, Infinity); // the surroundings of the start, all at once
+const sound = createSound($('mute'));
+const message = $('message');
+const street = $('street');
+let crashed = 0; // seconds left before getting back on the bike
+let riding = false; // false while the title card is up
 
-const $ = (id) => document.getElementById(id);
-const drawMarker = createMarker(scene, street);
-let round = newRound(data.junctions);
-let toast = 0; // seconds the "Delivered!" message stays up
+$('go').textContent = `${EN.start} · ${KU.start}`;
+$('go').disabled = false;
 
-function showScreen() {
-  const { phase } = round;
-  $('screen').hidden = phase === 'riding';
-  if (phase === 'riding') return;
-  const ready = phase === 'ready';
-  $('heading').textContent = ready ? EN.title : EN[phase];
-  $('kurdish').textContent = ready ? KU.title : KU[phase];
-  $('intro').textContent = ready ? EN.intro : EN.result(round.done, round.customers.length, score(round));
-  $('controls').textContent = navigator.maxTouchPoints > 0 ? EN.touch : EN.keys;
-  $('go').textContent = `${ready ? EN.start : EN.again} · ${ready ? KU.start : KU.again}`;
-}
-
-// A fresh round from the starting spot.
+// From the starting spot.
 function begin() {
-  round = { ...newRound(data.junctions), phase: 'riding' };
+  riding = true;
   bike = spawn();
-  crashed = toast = 0;
-  message.textContent = '';
-  showScreen();
+  crashed = 0;
+  $('screen').hidden = true;
 }
 $('go').addEventListener('click', () => { $('go').blur(); begin(); });
 addEventListener('keydown', (e) => {
-  if ((e.code === 'Enter' || e.code === 'Space') && round.phase !== 'riding' && !e.repeat && e.target.tagName !== 'A') {
+  if ((e.code === 'Enter' || e.code === 'Space') && !riding && !e.repeat && e.target.tagName !== 'A') {
     e.preventDefault();
     begin();
   }
 });
-showScreen();
 let pitch = 0;
 let lean = 0;
 let travelled = 0;
-const read = createInput(() => { if (round.phase !== 'ready') begin(); });
-const hud = document.getElementById('speed');
+const read = createInput(() => { if (riding) begin(); });
+const hud = $('speed');
 const timer = new THREE.Timer();
 timer.connect(document); // no time jump after a hidden tab
 
-renderer.setAnimationLoop(() => {
+const drawFrame = post ? () => post.render() : () => renderer.render(scene, camera);
+
+let behind = 0; // seconds spent lately under some 28 frames a second
+function frame() {
   timer.update();
   const dt = Math.min(timer.getDelta(), 0.05);
-  const riding = round.phase === 'riding';
-  const input = riding ? read() : { pedal: false, brake: false, steer: 0 };
-  if (!riding) {
-    bike = { ...bike, speed: 0 };
-  } else if (crashed > 0) {
-    crashed -= dt;
-    if (crashed <= 0) { // back on the bike, by the kerb and facing the same way
-      const here = street.at(bike.s);
-      bike = spawn(bike.s, -Math.sin(bike.heading) * here.tx - Math.cos(bike.heading) * here.tz < 0 ? -1 : 1);
-      message.textContent = '';
-    }
-  } else {
-    bike = stepBike(bike, input, dt, street);
+  behind = dt > 0.036 ? behind + dt : Math.max(0, behind - dt);
+  if (behind > 2 && budget > 1.2e6) { // after two slow seconds, halve the pixels
+    budget /= 2;
+    behind = 0;
+    resize();
   }
-  stepCars(cars, bike, dt, street.length);
+  const input = riding ? read() : { pedal: false, brake: false, steer: 0 };
+  if (crashed > 0) {
+    crashed -= dt;
+    if (crashed <= 0) bike = respawn(bike);
+  } else if (riding) {
+    bike = stepBike(bike, input, dt, area);
+  }
+  world.animate(dt);
+  stepCars(cars, bike, dt);
+  stepWalkers(walkers, routes, bike, dt);
   if (riding && crashed <= 0 && hitsCar(cars, bike)) {
-    round = { ...round, crashes: round.crashes + 1 };
-    toast = 0;
     crashed = 1.2;
     bike = { ...bike, speed: 0 };
-    message.textContent = EN.crash;
     sound.crash();
   }
-  const before = round;
-  round = stepRound(round, bike, dt, crashed > 0);
-  if (round.done > before.done) {
-    toast = 1.5;
-    message.textContent = EN.delivered;
-  }
-  if (toast > 0 && (toast -= dt) <= 0 && crashed <= 0) message.textContent = '';
-  if (round.phase !== before.phase) {
-    message.textContent = '';
-    showScreen();
-  }
-  drawActors(cars, dt);
-  const customer = nextCustomer(round);
-  drawMarker(customer);
-  if (round.phase === 'riding') {
-    const here = street.at(bike.s);
-    const facing = -Math.sin(bike.heading) * here.tx - Math.cos(bike.heading) * here.tz < 0 ? -1 : 1;
-    $('status').textContent = EN.status(Math.ceil(round.time), round.done, round.customers.length);
-    $('next').textContent = EN.next(Math.round(Math.abs(customer.s - bike.s)), (customer.s - bike.s) * facing > 0, customer.side * facing > 0);
-  } else {
-    $('status').textContent = $('next').textContent = '';
-  }
+  // Where the streets or the map end, say what to do.
+  const text = crashed > 0 ? EN.crash : riding && bike.end ? EN.turn : '';
+  if (message.textContent !== text) message.textContent = text;
+  drawActors(cars, walkers);
   sound.update(dt, {
     speed: bike.speed,
     pedal: input.pedal,
-    nearestCar: Math.min(...cars.map((c) => Math.abs(c.s - bike.s))),
+    nearestCar: Math.min(...cars.map((c) => (c.hidden ? Infinity : Math.hypot(c.x - bike.x, c.z - bike.z)))),
     carWaiting: riding && cars.some((c) => c.waiting),
   });
   travelled += bike.speed * dt;
@@ -150,14 +150,20 @@ renderer.setAnimationLoop(() => {
   const target = THREE.MathUtils.clamp(trueLean * BIKE.lean, -BIKE.maxLean, BIKE.maxLean);
   lean += (target - lean) * Math.min(1, 5 * dt);
 
-  pitch += (Math.atan(slopeAhead(bike, street)) - pitch) * Math.min(1, 4 * dt);
-  rig.position.set(bike.x, street.at(bike.s).y, bike.z);
+  pitch += (Math.atan(slopeAhead(bike, area)) - pitch) * Math.min(1, 4 * dt);
+  rig.position.set(bike.x, area.groundAt(bike.x, bike.z) + ROAD_LIFT, bike.z);
   rig.rotation.set(pitch, bike.heading, 0);
+  if (world.follow(bike.x, rig.position.y, bike.z, bike.heading)) renderer.shadowMap.needsUpdate = true;
   camera.position.y = BIKE.eyeHeight + Math.sin(travelled * 2.5) * BIKE.bob * (bike.speed / BIKE.topSpeed);
   camera.rotation.set(-0.12, 0, lean);
   bars.rotation.set(0, bike.steer, lean * 0.3);
   hud.textContent = `${Math.round(bike.speed * 3.6)} km/h`;
-  renderer.render(scene, camera);
+  // The name of the street under the wheels.
+  const name = area.net.nearest(bike.x, bike.z)?.segment.road.name;
+  const label = name ? [name[1], name[0]].filter(Boolean).join('\n') : ''; // Kurdish, then English
+  if (street.textContent !== label) street.textContent = label;
+  drawFrame();
 
-  if (import.meta.env.DEV) window.__ride = { ...bike, lean, pitch, teleport: (s, back) => { bike = spawn(s, back ? -1 : 1); }, set: (next) => { bike = { ...bike, ...next }; }, cars, sound: sound.state(), round };
-});
+  if (import.meta.env.DEV) window.__ride = { ...bike, lean, pitch, set: (next) => { bike = { ...bike, ...next }; }, cars, walkers, sound: sound.state() };
+}
+renderer.setAnimationLoop(frame);

@@ -7,8 +7,9 @@
   <style>
     body { margin: 0; overflow: hidden; overscroll-behavior: none; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-family: system-ui, sans-serif; color: #fff; }
     canvas { position: fixed; z-index: -1; inset: 0; width: 100%; height: 100%; }
-    #hud { position: fixed; left: calc(16px + env(safe-area-inset-left)); top: calc(12px + env(safe-area-inset-top)); text-shadow: 0 1px 3px #000; }
+    #hud { position: fixed; left: calc(10px + env(safe-area-inset-left)); top: calc(24px + env(safe-area-inset-top)); padding: 4px 10px 6px; border-radius: 12px; background: #0007; text-shadow: 0 1px 3px #000; }
     #speed { font-size: 32px; font-weight: 700; }
+    #street { max-width: 55vw; font-size: 13px; white-space: pre-line; }
     #touch { display: none; }
     .touch #touch { display: block; }
     #touch button { position: fixed; width: 68px; height: 68px; border-radius: 50%; border: 2px solid #fff9; background: #0006; color: #fff; font-size: 28px; touch-action: none; }
@@ -18,22 +19,22 @@
     [data-act=up] { right: calc(14px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
     [data-act=down] { right: calc(92px + env(safe-area-inset-right)); bottom: calc(20px + env(safe-area-inset-bottom)); }
     #touch [data-act=reset] { right: calc(14px + env(safe-area-inset-right)); top: calc(12px + env(safe-area-inset-top)); width: 48px; height: 48px; font-size: 22px; }
-    #credit { z-index: 3; position: fixed; left: 50%; transform: translateX(-50%); top: calc(4px + env(safe-area-inset-top)); font-size: 11px; white-space: nowrap; text-shadow: 0 1px 3px #000; }
+    #credit { z-index: 3; position: fixed; left: 50%; transform: translateX(-50%); top: calc(4px + env(safe-area-inset-top)); font-size: 11px; white-space: nowrap; padding: 1px 8px; border-radius: 8px; background: #0008; text-shadow: 0 1px 3px #000; }
     #credit a { color: #fff; }
     #mute { position: fixed; right: calc(14px + env(safe-area-inset-right)); top: calc(70px + env(safe-area-inset-top)); width: 48px; height: 48px; border-radius: 50%; border: 2px solid #fff9; background: #0006; font-size: 22px; }
     #message { position: fixed; left: 0; right: 0; top: 35%; text-align: center; font-size: 48px; font-weight: 800; text-shadow: 0 2px 8px #000; pointer-events: none; }
-    #status { font-size: 20px; font-weight: 700; }
     #screen { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; overflow: auto; touch-action: pan-y; background: #000a; text-align: center; }
     #screen[hidden] { display: none; }
     #screen h1, #screen p { margin: 0; max-width: 30em; }
     #kurdish { font-size: 24px; }
     #controls { font-size: 13px; opacity: 0.8; }
     #go { margin-top: 8px; padding: 12px 28px; border: 0; border-radius: 30px; background: #ffd23f; color: #222; font-size: 20px; font-weight: 700; }
+    #go:disabled { opacity: 0.6; }
   </style>
 </head>
 <body>
-  <div id="hud"><div id="speed">0 km/h</div><div id="status"></div><div id="next"></div></div>
-  <div id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">Map © OpenStreetMap contributors</a> · <a href="./credits.html" target="_blank" rel="noopener">Photo credits</a></div>
+  <div id="hud"><div id="speed">0 km/h</div><div id="street" dir="auto"></div></div>
+  <div id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, Overture Maps · <a href="./credits.html" target="_blank" rel="noopener">Credits</a></div>
   <button id="mute" aria-label="Sound off or on" aria-pressed="false">🔊</button>
   <div id="message" role="status"></div>
   <div id="screen">
@@ -41,14 +42,14 @@
     <p id="kurdish" lang="ku" dir="rtl"></p>
     <p id="intro"></p>
     <p id="controls"></p>
-    <button id="go"></button>
+    <button id="go" disabled></button>
   </div>
   <div id="touch">
     <button data-act="left" aria-label="Steer left">◀&#xFE0E;</button>
     <button data-act="right" aria-label="Steer right">▶&#xFE0E;</button>
     <button data-act="down" aria-label="Brake">■</button>
     <button data-act="up" aria-label="Pedal">▲</button>
-    <button data-act="reset" aria-label="Restart">↻</button>
+    <button data-act="reset" aria-label="Back to start">↻</button>
   </div>
   <script type="module" src="/src/main.js"></script>
 </body>

@@ -11,9 +11,9 @@ export const BIKE = {
   steerResponse: 6,     // how fast the handlebar follows the keys
   barrierSpeed: 2,      // speed while scraping a kerb or barrier
   barrierDecel: 12,     // how hard a scrape slows you down to that
+  guide: 1.5,           // how fast a scraping bike is turned along the street
   eyeHeight: 1.6,
   lean: 0.5,            // share of the true lean angle shown by the camera
   maxLean: 0.18,
   bob: 0.015,
 };
-export const ROAD = { halfWidth: 4 };

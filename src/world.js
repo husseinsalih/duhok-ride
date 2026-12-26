@@ -1,155 +1,245 @@
 import * as THREE from 'three';
-import { ROAD } from './config.js';
-import { RUN_OFF } from './traffic.js';
-import { WALLS, wallTexture, addMountains } from './photos.js';
+import { createBuilder } from './builder.js';
+import { sceneryMaterials } from './materials.js';
+import { createSky, SUN_DIRECTION, SUN_COLOR, SUN_STRENGTH } from './sky.js';
+import { createTown } from './town.js';
+import { createFoliage } from './foliage.js';
+import { drawGround, drawStreets } from './streets.js';
+import { placeTrees, blobShapes, plant, placeGrass } from './greenery.js';
+import { addMountains } from './mountains.js';
 
-const mat = (color, extra) => new THREE.MeshLambertMaterial({ color, ...extra });
-const unitBox = new THREE.BoxGeometry(1, 1, 1);
+const SUN = SUN_DIRECTION.clone().multiplyScalar(170); // where the shadow camera sits
+const CELL = 96; // metres: the rider's surroundings are filled in square by square
+const BLOCK = 2; // squares along one side of a group of far trees
 
-// Builds the scenery along the street. Only the line, the slopes and the side
-// street positions are real; buildings and trees are placeholders.
-export function buildWorld(scene, street, junctions) {
-  scene.background = new THREE.Color(0x9ecbf0);
-  scene.fog = new THREE.Fog(0x9ecbf0, 80, 420);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7a60, 2));
-  const sun = new THREE.DirectionalLight(0xfff0d0, 1.2);
-  sun.position.set(30, 60, 20);
-  scene.add(sun);
+// Builds the town of the square in area.json. Where the streets, buildings and slopes are is
+// real; how things look is made up to look like Duhok. What is far off is kept plain, and
+// detail is added around the rider a little at a time.
+export function buildWorld(scene, area, { lite = false } = {}) {
+  scene.add(createSky());
+  addMountains(scene, { lite });
+  scene.fog = new THREE.Fog('#000000', 30, 330); // only its distances are used; see sky.js
+  const sun = new THREE.DirectionalLight(SUN_COLOR, SUN_STRENGTH);
+  sun.position.copy(SUN);
+  sun.castShadow = true;
+  // The area with shadows, seen from the sun: wide across, less tall, as a low sun stretches it
+  // along the ground. Sizes are in metres, then shadow pixels.
+  const [wide, tall, across2, up2] = lite ? [120, 80, 1536, 1024] : [150, 90, 4096, 2048];
+  sun.shadow.mapSize.set(across2, up2);
+  sun.shadow.radius = lite ? 1 : 2;
+  Object.assign(sun.shadow.camera, { left: -wide / 2, right: wide / 2, top: tall / 2, bottom: -tall / 2, near: 1, far: 360 });
+  sun.shadow.bias = -0.0003;
+  sun.shadow.camera.layers.enable(1); // shadow-only shapes (see foliage.js)
+  sun.shadow.normalBias = 0.05;
+  scene.add(sun, sun.target);
+  // The sun camera's own axes, to move it in whole shadow pixels so edges do not crawl.
+  const towards = SUN.clone().normalize();
+  const across = new THREE.Vector3(0, 1, 0).cross(towards).normalize();
+  const upward = towards.clone().cross(across);
+  const snap = (v, texel) => Math.round(v / texel) * texel;
+  const aim = new THREE.Vector3();
 
-  // Seeded random, so the street looks the same on every visit.
-  let seed = 7;
-  const rand = (lo, hi) => lo + ((seed = (seed * 16807) % 2147483647) / 2147483647) * (hi - lo);
-  const pick = (list) => list[Math.floor(rand(0, list.length))];
-
-  const start = -RUN_OFF;
-  const end = street.length + RUN_OFF;
-  const nearJunction = (s, side, gap) => junctions.some(([at, on]) => on === side && Math.abs(at - s) < gap);
-
-  // Flat ribbons that follow the street, merged into one mesh per colour.
-  const ribbons = new Map();
-  const quad = (color, a, b, c, d) => {
-    if (!ribbons.has(color)) ribbons.set(color, []);
-    for (const [p, lift] of [a, b, c, c, b, d]) ribbons.get(color).push(p.x, p.y + lift, p.z);
-  };
-  const ribbon = (color, from, to, left, right, lift, skip) => {
-    for (let s = from; s < to; s += street.step) {
-      const next = Math.min(to, s + street.step);
-      if (skip?.(s)) continue;
-      quad(color, [street.at(s, left), lift], [street.at(s, right), lift], [street.at(next, left), lift], [street.at(next, right), lift]);
-    }
-  };
-
-  // Boxes placed by distance along the street and sideways offset, turned to face it.
-  const solid = [];
-  const panels = WALLS.map(() => []); // photo wall sections, one list per photo
-  const box = (s, offset, y, width, height, depth, color) => {
-    const p = street.at(s, offset);
-    solid.push([p.x, p.y + y, p.z, width, height, depth, color, Math.atan2(-p.tx, -p.tz)]);
-  };
-
-  ribbon('#b8a57e', start, end, -40, 40, -0.15); // ground
-  ribbon('#44464a', start, end, -ROAD.halfWidth, ROAD.halfWidth, 0.01);
-  for (let s = start; s < end; s += 6) ribbon('#f2d64b', s, s + 3, -0.08, 0.08, 0.03);
-
-  for (const side of [-1, 1]) {
-    const gap = (s) => nearJunction(s, side, 5);
-    ribbon('#c9c3b5', start, end, side * 4, side * 7, 0.06, gap);   // pavement
-    ribbon('#e8e4d8', start, end, side * 4, side * 4.15, 0.1, gap); // kerb
-
-    for (let s = start; s < end; ) {
-      const depth = rand(6, 14);
-      const height = rand(4, 12);
-      const width = rand(6, 10);
-      const mid = s + depth / 2;
-      if (junctions.some(([at, on]) => on === side && Math.abs(at - mid) < depth / 2 + 5)) { s += 2; continue; }
-      const sink = 2; // foundations, so slopes leave no gap under a wall
-      const style = Math.floor(rand(0, WALLS.length));
-      const wall = WALLS[style];
-      box(mid, side * (7 + width / 2), (height - sink) / 2, width, height + sink, depth, wall.color);
-      if (rand(0, 1) < 0.35) box(mid, side * (7 + width / 2), height + 0.15, width + 0.3, 0.3, depth + 0.3, '#a8462f'); // red roof edge
-      box(mid, side * 6.98, 1.2, 0.1, 2.4, depth * 0.7, pick(['#3b5d73', '#6b3b32', '#2f5b45', '#555a60'])); // shopfront
-      // Photo sections above the shopfront, repeated along the wall.
-      const across = Math.max(1, Math.round(depth / wall.tile));
-      for (let y = 2.6; y + 2.6 <= height; y += 2.6)
-        for (let i = 0; i < across; i++) {
-          const p = street.at(s + ((i + 0.5) * depth) / across, side * 6.97);
-          panels[style].push([p.x, street.at(mid).y + y + 1.3, p.z, depth / across, Math.atan2(-p.tx, -p.tz) - (side * Math.PI) / 2]);
-        }
-      s += depth + rand(0.3, 2);
-    }
-    for (let s = 10; s < street.length; s += 18) {
-      if (nearJunction(s, side, 7)) continue;
-      box(s, side * 6, 1.3, 0.25, 2.6, 0.25, '#6b4a2f'); // tree trunk
-      box(s, side * 6, 3.1, 1.6, 1.4, 1.6, '#4f7d3a');   // tree top
-    }
-  }
-
-  // Side streets: a short stub of road where each one really joins.
-  for (const [s, side] of junctions) {
-    const corner = (d, off) => [street.at(s + d, side * off), 0.04];
-    quad('#4d4f53', corner(-4, 4), corner(-4, 30), corner(4, 4), corner(4, 30));
-  }
-
-  for (const s of [0, street.length]) // posts marking where the ride ends
-    for (const side of [-1, 1])
-      for (let i = 0; i < 4; i++) box(s, side * 4.4, 0.2 + i * 0.4, 0.25, 0.4, 0.25, i % 2 ? '#ffffff' : '#c0392b');
-
-  for (const [color, vertices] of ribbons) {
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-    geometry.computeVertexNormals();
-    scene.add(new THREE.Mesh(geometry, mat(color, { side: THREE.DoubleSide })));
-  }
-
-  const mesh = new THREE.InstancedMesh(unitBox, mat(0xffffff), solid.length);
-  const o = new THREE.Object3D();
-  const c = new THREE.Color();
-  solid.forEach(([x, y, z, w, h, d, color, yaw], i) => {
-    o.position.set(x, y, z);
-    o.rotation.set(0, yaw, 0);
-    o.scale.set(w, h, d);
-    o.updateMatrix();
-    mesh.setMatrixAt(i, o.matrix);
-    mesh.setColorAt(i, c.set(color));
+  const materials = sceneryMaterials(area.names);
+  const flat = ['dirt', 'asphalt', 'paving', 'tower', 'tower-trim']; // cast no shadow
+  const meshes = (build) => build.meshes().map(([key, geometry]) => {
+    const mesh = new THREE.Mesh(geometry, materials[key]);
+    mesh.receiveShadow = true;
+    mesh.castShadow = !flat.includes(key);
+    return mesh;
   });
-  scene.add(mesh);
+  const builder = (cell) => {
+    const build = createBuilder({ cell });
+    build.setGround(area.groundAt); // to shade the foot of walls
+    return build;
+  };
 
-  const panel = new THREE.PlaneGeometry(1, 2.6);
-  panels.forEach((list, style) => {
-    const walls = new THREE.InstancedMesh(panel, mat(0xffffff, { map: wallTexture(WALLS[style].url) }), list.length);
-    list.forEach(([x, y, z, width, yaw], i) => {
-      o.position.set(x, y, z);
-      o.rotation.set(0, yaw, 0);
-      o.scale.set(width, 1, 1);
-      o.updateMatrix();
-      walls.setMatrixAt(i, o.matrix);
+  // ---- what is always there ----
+  const build = builder(200);
+  const town = createTown(area, { lite });
+  drawGround(scene, area, materials.dirt, town.taken);
+  const foliage = createFoliage({ lite });
+  const banners = foliage.patch(build, 5);
+  const { wires } = drawStreets(build, area, town, banners.flag);
+  for (const house of town.houses) town.shell(build, house);
+  for (const tower of area.towers) town.tower(build, tower);
+  const trees = placeTrees(area, town);
+  for (const { x, y, z, pit } of trees)
+    if (pit) build.quad('plain', [x - 0.45, y + 0.045, z + 0.45], [x + 0.45, y + 0.045, z + 0.45], [x + 0.45, y + 0.045, z - 0.45], [x - 0.45, y + 0.045, z - 0.45], '#7c6a4f');
+  scene.add(...meshes(build), ...banners.objects());
+  const cables = new THREE.BufferGeometry();
+  cables.setAttribute('position', new THREE.Float32BufferAttribute(wires, 3));
+  scene.add(new THREE.LineSegments(cables, new THREE.LineBasicMaterial({ color: '#2b2b2e' })));
+
+  // ---- the squares around the rider ----
+  const cells = new Map();
+  const cellAt = (x, z) => {
+    const i = Math.floor(x / CELL), j = Math.floor(z / CELL);
+    let cell = cells.get(`${i} ${j}`);
+    if (!cell) cells.set(`${i} ${j}`, (cell = { i, j, seed: (i + 100) * 1000 + j, houses: [], trees: [], grass: [], cars: [], blobs: [], group: null }));
+    return cell;
+  };
+  for (const house of town.houses) cellAt(house.x, house.z).houses.push(house);
+  for (const tree of trees) cellAt(tree.x, tree.z).trees.push(tree);
+  for (const tuft of placeGrass(area, town, lite)) cellAt(tuft.x, tuft.z).grass.push(tuft);
+  for (const car of town.parking) cellAt(car.x, car.z).cars.push(car);
+
+  // Trees seen from afar, grouped by patch of ground. Each square remembers which are its
+  // own, to hide them while it shows the leafy ones.
+  const shapes = blobShapes(lite);
+  const leafless = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const groups = new Map();
+  for (const cell of cells.values())
+    for (const tree of cell.trees) {
+      const key = `${Math.floor(cell.i / BLOCK)} ${Math.floor(cell.j / BLOCK)} ${tree.cypress ? 'cypress' : 'round'}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push([cell, tree]);
+    }
+  for (const list of groups.values()) {
+    const mesh = new THREE.InstancedMesh(shapes[list[0][1].cypress ? 'cypress' : 'round'], leafless, list.length);
+    list.forEach(([cell, t], k) => {
+      matrix.compose(new THREE.Vector3(t.x, t.y, t.z), turn.setFromAxisAngle(up, t.turn), new THREE.Vector3(t.k, t.k, t.k));
+      mesh.setMatrixAt(k, matrix);
+      cell.blobs.push({ mesh, k, matrix: matrix.clone() });
     });
-    scene.add(walls);
-  });
+    mesh.castShadow = !lite;
+    mesh.computeBoundingSphere();
+    scene.add(mesh);
+  }
+  const hidden = new THREE.Matrix4().makeScale(0, 0, 0);
+  const blobs = (cell, shown) => {
+    for (const { mesh, k, matrix: own } of cell.blobs) {
+      mesh.setMatrixAt(k, shown ? own : hidden);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  };
 
-  // Land far below the street, and the mountains around it.
-  const middle = street.at(street.length / 2);
-  const low = -20;
-  const land = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), mat('#b0a078', { fog: false }));
-  land.rotation.x = -Math.PI / 2;
-  land.position.set(middle.x, low, middle.z);
-  scene.add(land);
-  addMountains(scene, middle, low - 28);
+  // Builds one square's detail, giving way now and then so that no frame is held up.
+  function* fill(cell) {
+    const detail = builder(0);
+    const patch = foliage.patch(detail, cell.seed);
+    for (const house of cell.houses) { town.detail(detail, house); yield; }
+    for (const car of cell.cars) { town.parked(detail, car); yield; }
+    for (const tree of cell.trees) { plant(patch, tree); yield; }
+    for (const tuft of cell.grass) patch.grass(tuft.x, tuft.y, tuft.z, tuft.scale, tuft.tint);
+    yield;
+    return new THREE.Group().add(...meshes(detail), ...patch.objects());
+  }
+
+  const reach = lite ? 50 : 80; // how near a square must be to be filled in
+  const filled = new Set();
+  let job = null;
+  const distance = (cell, x, z) =>
+    Math.hypot(Math.max(cell.i * CELL - x, 0, x - (cell.i + 1) * CELL), Math.max(cell.j * CELL - z, 0, z - (cell.j + 1) * CELL));
+  // Fills in the squares near (x, z) for up to `time` milliseconds. Says if anything changed.
+  function surround(x, z, time) {
+    let changed = false;
+    for (const cell of filled) {
+      if (distance(cell, x, z) < reach + 40) continue;
+      scene.remove(cell.group);
+      cell.group.traverse((o) => {
+        if (o.isInstancedMesh) o.dispose();
+        else o.geometry?.dispose();
+      });
+      cell.group = null;
+      blobs(cell, true);
+      filled.delete(cell);
+      changed = true;
+    }
+    const until = performance.now() + time;
+    do {
+      if (!job) {
+        let next = null, nearest = reach;
+        for (const cell of cells.values()) {
+          const d = distance(cell, x, z);
+          if (!cell.group && d < nearest) [next, nearest] = [cell, d];
+        }
+        if (!next) break;
+        job = { cell: next, steps: fill(next) };
+      }
+      const { value, done } = job.steps.next();
+      if (!done) continue;
+      job.cell.group = value;
+      scene.add(value);
+      blobs(job.cell, false);
+      filled.add(job.cell);
+      job = null;
+      changed = true;
+    } while (performance.now() < until);
+    return changed;
+  }
+
+  let drawn = null; // where the shadows were last drawn from, on phones
+  return {
+    parking: town.parking, // where the parked cars stand
+    surround,
+    animate: (dt) => { foliage.time.value += dt; }, // the wind in the leaves, grass and flags
+    // Keeps the sun's shadows around the rider, mostly ahead, and fills in what comes near.
+    // Phones draw the shadows again only every few metres, so this says when that is.
+    follow(x, y, z, yaw) {
+      const changed = surround(x, z, lite ? 4 : 3);
+      if (lite && !changed && drawn && Math.hypot(x - drawn.x, z - drawn.z) < 6 && Math.cos(yaw - drawn.yaw) > 0.7) return false;
+      drawn = { x, z, yaw };
+      aim.set(x - Math.sin(yaw) * 30, y, z - Math.cos(yaw) * 30);
+      sun.target.position.copy(across).multiplyScalar(snap(aim.dot(across), wide / across2))
+        .addScaledVector(upward, snap(aim.dot(upward), tall / up2)).addScaledVector(towards, aim.dot(towards));
+      sun.position.copy(sun.target.position).add(SUN);
+      return true;
+    },
+  };
 }
 
-// Handlebars, stem and front wheel. The returned group turns with the steering.
+// Handlebars, hands and the front wheel. The group turns with the steering.
 export function buildHandlebars() {
   const bars = new THREE.Group();
-  const add = (geometry, color, [x, y, z], [rx, ry, rz] = [0, 0, 0]) => {
+  const mat = (color) => new THREE.MeshLambertMaterial({ color });
+  const finishes = {
+    matte: new THREE.MeshLambertMaterial({ vertexColors: true }),
+    chrome: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.22, metalness: 0.9 }),
+    paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.25, metalness: 0.3 }),
+  };
+  const add = (geometry, color, [x, y, z], [rx, ry, rz] = [0, 0, 0], finish = 'matte') => {
     const m = new THREE.Mesh(geometry, mat(color));
+    m.userData.finish = finish;
     m.position.set(x, y, z);
     m.rotation.set(rx, ry, rz);
     bars.add(m);
+    return m;
+  };
+  // A rounded rod from one point to another, thicker at the far end.
+  const rod = (from, to, thin, thick, color) => {
+    const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to);
+    const m = add(new THREE.CylinderGeometry(thick, thin, a.distanceTo(b), 10), color, a.clone().add(b).multiplyScalar(0.5).toArray());
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.sub(a).normalize());
   };
   const side = [0, 0, Math.PI / 2];
-  add(new THREE.CylinderGeometry(0.014, 0.014, 0.56, 10), 0xb8bcc2, [0, 0, 0], side);       // bar
-  for (const x of [-0.25, 0.25]) add(new THREE.CylinderGeometry(0.022, 0.022, 0.11, 10), 0x1b1b1b, [x, 0, 0], side); // grips
-  add(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 10), 0xb03a2e, [0, -0.27, -0.14], [0.47, 0, 0]); // stem and fork
+  add(new THREE.CylinderGeometry(0.014, 0.014, 0.56, 10), 0xc9cdd2, [0, 0, 0], side, 'chrome'); // bar
+  for (const x of [-1, 1]) {
+    add(new THREE.CylinderGeometry(0.022, 0.022, 0.11, 10), 0x1b1b1b, [x * 0.25, 0, 0], side); // grip
+    add(new THREE.CapsuleGeometry(0.031, 0.038, 4, 10), 0xbd8a66, [x * 0.252, 0.012, 0.004], side); // hand
+    rod([x * 0.222, 0.012, -0.004], [x * 0.2, -0.012, -0.028], 0.013, 0.012, 0xbd8a66); // thumb
+    for (let i = 0; i < 4; i++) { // fingers curled over the grip
+      const fx = x * (0.236 + i * 0.0145);
+      rod([fx, 0.032, -0.008], [fx, 0.004, -0.034], 0.0072, 0.0072, 0xbd8a66);
+      rod([fx, 0.004, -0.034], [fx, -0.022, -0.022], 0.0068, 0.0068, 0xbd8a66);
+    }
+    rod([x * 0.256, 0.008, 0.02], [x * 0.285, -0.075, 0.1], 0.027, 0.032, 0xbd8a66); // wrist
+    rod([x * 0.282, -0.066, 0.092], [x * 0.345, -0.27, 0.27], 0.038, 0.052, 0x2f4a68); // sleeve
+    rod([x * 0.19, 0, -0.016], [x * 0.285, -0.02, -0.055], 0.006, 0.006, 0x2b2d31); // brake lever
+  }
+  add(new THREE.SphereGeometry(0.02, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), 0xb9bfc7, [-0.14, 0.012, 0], undefined, 'chrome'); // bell
+  add(new THREE.CylinderGeometry(0.02, 0.02, 0.55, 10), 0xb03a2e, [0, -0.27, -0.14], [0.47, 0, 0], 'paint'); // stem and fork
   add(new THREE.TorusGeometry(0.32, 0.028, 8, 40), 0x151515, [0, -0.64, -0.36], [0, Math.PI / 2, 0]); // wheel
-  return bars;
+
+  // One mesh for each finish keeps the drawing cheap.
+  const merged = createBuilder();
+  for (const m of bars.children) {
+    m.updateMatrix();
+    merged.add(m.userData.finish, m.geometry.clone().applyMatrix4(m.matrix), m.material.color);
+  }
+  return new THREE.Group().add(...merged.keys().map((key) => {
+    const mesh = new THREE.Mesh(merged.geometry(key), finishes[key]);
+    mesh.receiveShadow = true; // in shade when the rider is
+    return mesh;
+  }));
 }

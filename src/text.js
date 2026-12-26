@@ -1,24 +1,34 @@
 // All on-screen wording. The Kurdish (Badini) lines are a draft to be checked by a speaker.
 export const EN = {
   title: 'Duhok Ride',
-  intro: 'Deliver warm bread to 5 neighbours on Nawroz Road before it goes cold. Pull over to their side and stop beside the yellow light.',
+  intro: 'A bicycle ride through the streets around Nawroz Road in Duhok. Turn wherever you like.',
   start: 'Start',
-  again: 'Ride again',
-  won: 'All the bread is delivered!',
-  lost: 'The bread went cold.',
-  delivered: 'Delivered!',
+  loading: 'Loading…',
   crash: 'Crash!',
-  keys: '↑ pedal · ↓ brake · ← → steer · R restart · M sound',
-  touch: '▲ pedal · ■ brake · ◀ ▶ steer · ↻ restart',
-  status: (time, done, total) => `⏱ ${time}s · 🍞 ${done}/${total}`,
-  next: (metres, ahead, right) => `Next: ${metres} m ${ahead ? 'ahead' : 'behind, turn back'}, ${right ? 'right' : 'left'} side`,
-  result: (done, total, points) => `${done} of ${total} delivered · score ${points}`,
+  turn: 'Turn around',
+  keys: '↑ pedal · ↓ brake · ← → steer · R back to start · M sound',
+  touch: '▲ pedal · ■ brake · ◀ ▶ steer · ↻ back to start',
 };
 
 export const KU = {
-  title: 'نانێ گەرم',        // Warm bread
-  start: 'دەستپێبکە',        // Start
-  again: 'دیسا',            // Again
-  won: 'نان هەمی گەهشت!',    // All the bread arrived
-  lost: 'نان سار بوو.',      // The bread went cold
+  start: 'دەستپێبکە', // Start
 };
+
+// Shop signs: Kurdish, English, board colour, lettering colour. Generic trades, no real businesses.
+export const SIGNS = [
+  ['نانپێژخانە', 'BAKERY', '#b3342c', '#fff4da'],
+  ['دەرمانخانە', 'PHARMACY', '#1f7a4d', '#ffffff'],
+  ['چایخانە', 'TEA HOUSE', '#7a4a2a', '#ffe9b8'],
+  ['خوارنگەهـ', 'RESTAURANT', '#e3a81c', '#33200a'],
+  ['مارکێت', 'MARKET', '#1d4f91', '#ffffff'],
+  ['مۆبایل', 'MOBILE', '#2a2d34', '#6fdcff'],
+  ['جلوبەرگ', 'CLOTHES', '#f1eee6', '#8a2346'],
+  ['شیرینی', 'SWEETS', '#ac376d', '#fff0f6'],
+  ['کلینیک', 'CLINIC', '#f2f4f5', '#1d6b8f'],
+  ['ئوتێل', 'HOTEL', '#4a2d5e', '#f6e6c4'],
+  ['جوانکاری', 'BEAUTY', '#d6618f', '#ffffff'],
+  ['پەیمانگەهـ', 'INSTITUTE', '#23425f', '#ffffff'],
+];
+
+// The name on the street signs, as OpenStreetMap has it.
+export const STREET_NAME = ['جادا نەورۆز', 'NAWROZ ROAD'];

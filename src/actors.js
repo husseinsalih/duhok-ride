@@ -1,93 +1,99 @@
-// Draws the cars and the people walking on the pavements.
+// Draws the cars and the people walking on the pavements (moved in traffic.js).
 import * as THREE from 'three';
+import { carModels, personModel, PAINT } from './models.js';
+import { blob } from './textures.js';
+import { carMaterials } from './materials.js';
+import { ROAD_LIFT } from './area.js';
 
-const box = new THREE.BoxGeometry(1, 1, 1);
+const CLOTHES = ['#3d5a80', '#7b4b3a', '#e8e4da', '#5f7a4f', '#8a3b52', '#2f3138', '#b79b6c'];
+const lambert = () => new THREE.MeshLambertMaterial({ vertexColors: true });
 
-function instances(scene, count, colorOf) {
-  const mesh = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), count);
+function instances(scene, geometry, count, colorOf, material = lambert()) {
+  const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.frustumCulled = false; // they move, so cached bounds would be wrong
-  const color = new THREE.Color();
-  for (let i = 0; i < count; i++) mesh.setColorAt(i, color.set(colorOf(i)));
+  mesh.castShadow = mesh.receiveShadow = true;
+  if (colorOf) {
+    const color = new THREE.Color();
+    for (let i = 0; i < count; i++) mesh.setColorAt(i, color.set(colorOf(i)));
+  }
   scene.add(mesh);
   return mesh;
 }
 
-const part = (x, y, z, w, h, d) =>
-  new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion(), new THREE.Vector3(w, h, d));
-
-const CAR_PARTS = [
-  part(0, 0.65, 0, 1.7, 0.6, 4.2),    // body
-  part(0, 1.2, 0.2, 1.55, 0.55, 2.2), // cabin
-  ...[-0.8, 0.8].flatMap((x) => [-1.35, 1.35].map((z) => part(x, 0.34, z, 0.25, 0.66, 0.66))), // wheels
-];
-const PERSON_PARTS = [part(0, 0.42, 0, 0.3, 0.84, 0.22), part(0, 1.13, 0, 0.46, 0.6, 0.26), part(0, 1.6, 0, 0.24, 0.28, 0.24)];
-
-export function createActors(scene, street, carCount, peopleCount = 28) {
-  const paint = ['#f2f2ee', '#b9bec4', '#a93a32', '#2f5f8f', '#2b2d31'];
-  const clothes = ['#3d5a80', '#7b4b3a', '#2f2f35', '#5f7a4f', '#8a3b52'];
-  const cars = instances(scene, carCount * CAR_PARTS.length, (i) => {
-    const p = i % CAR_PARTS.length;
-    return p === 0 ? paint[Math.floor(i / CAR_PARTS.length) % paint.length] : p === 1 ? '#39444f' : '#141414';
+// `casts` is off on phones, where the sun's shadows are not redrawn often enough for moving things.
+export function createActors(scene, area, carCount, peopleCount, { casts = true } = {}) {
+  // Every third car is an SUV.
+  const car = carMaterials();
+  const fleets = carModels().map(({ paint, glass, details }, kind) => {
+    const ids = [...Array(carCount).keys()].filter((i) => (i % 3 === 2 ? 1 : 0) === kind);
+    const colorOf = (k) => PAINT[ids[k] % PAINT.length];
+    return { ids, parts: [
+      instances(scene, paint, ids.length, colorOf, car.paint),
+      instances(scene, glass, ids.length, null, car.glass),
+      instances(scene, details, ids.length, null, car.details),
+    ] };
   });
-  const people = instances(scene, peopleCount * PERSON_PARTS.length, (i) => {
-    const p = i % PERSON_PARTS.length;
-    return p === 0 ? '#33343a' : p === 1 ? clothes[Math.floor(i / 3) % clothes.length] : '#c99a75';
-  });
-  const walkers = Array.from({ length: peopleCount }, (_, i) => ({
-    s: ((i + 0.5) * street.length) / peopleCount,
-    offset: (i % 2 ? 1 : -1) * (4.7 + (i % 3) * 0.25),
-    direction: i % 4 < 2 ? 1 : -1,
-    speed: 0.8 + (i % 5) * 0.12,
-  }));
+
+  const person = personModel();
+  const shirt = (i) => CLOTHES[i % CLOTHES.length];
+  const shirts = instances(scene, person.shirt, peopleCount, shirt);
+  const bodies = instances(scene, person.body, peopleCount);
+  const legs = instances(scene, person.leg, peopleCount * 2);
+  const arms = instances(scene, person.arm, peopleCount * 2, (i) => shirt(i >> 1));
+  const hands = instances(scene, person.hand, peopleCount * 2);
+
+  for (const mesh of [...fleets.flatMap((f) => f.parts), shirts, bodies, legs, arms, hands]) mesh.castShadow = casts;
+
+  // Soft contact shadows, which phones rely on for cars and people.
+  const shade = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ map: blob(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    carCount + peopleCount,
+  );
+  shade.frustumCulled = false;
+  scene.add(shade);
 
   const base = new THREE.Object3D();
   base.rotation.order = 'YXZ';
   const matrix = new THREE.Matrix4();
-  const place = (mesh, index, parts, { s, offset, direction }, lift) => {
-    const p = street.at(s, offset);
-    const grade = (street.at(s + 1).y - street.at(s - 1).y) / 2;
-    base.position.set(p.x, p.y + lift, p.z);
-    base.rotation.set(Math.atan(grade * direction), Math.atan2(-p.tx * direction, -p.tz * direction), 0);
+  const joint = new THREE.Matrix4();
+  const flat = new THREE.Matrix4();
+  const none = new THREE.Matrix4().makeScale(0, 0, 0);
+  // Standing at (x, z) on the ground, facing (fx, fz), tipped with the slope.
+  const frame = ({ x, z, fx, fz }, lift) => {
+    const grade = (area.groundAt(x + fx, z + fz) - area.groundAt(x - fx, z - fz)) / 2;
+    base.position.set(x, area.groundAt(x, z) + lift, z);
+    base.rotation.set(Math.atan(grade), Math.atan2(-fx, -fz), 0);
     base.updateMatrix();
-    parts.forEach((local, i) => mesh.setMatrixAt(index * parts.length + i, matrix.multiplyMatrices(base.matrix, local)));
+    return base.matrix;
   };
+  const limb = (mesh, index, parent, x, y, swing) =>
+    mesh.setMatrixAt(index, matrix.multiplyMatrices(parent, joint.makeRotationX(swing).setPosition(x, y, 0)));
+  const shadow = (index, parent, width, length) =>
+    shade.setMatrixAt(index, matrix.multiplyMatrices(parent, flat.makeScale(width, 1, length).setPosition(0, 0.02, 0)));
 
-  return (list, dt) => {
-    list.forEach((car, i) => place(cars, i, CAR_PARTS, car, 0.01));
+  return (cars, walkers) => {
+    for (const { ids, parts } of fleets)
+      ids.forEach((id, k) => {
+        const at = cars[id].hidden ? none : frame(cars[id], ROAD_LIFT + 0.03);
+        for (const part of parts) part.setMatrixAt(k, at);
+        shadow(id, at, 2.5, 5);
+      });
     walkers.forEach((w, i) => {
-      w.s += w.direction * w.speed * dt;
-      if (w.s < 0 || w.s > street.length) w.direction = w.s < 0 ? 1 : -1;
-      place(people, i, PERSON_PARTS, w, 0.06);
+      const swing = Math.sin(w.step) * 0.42;
+      // On the pavement, except where a side street cuts through it.
+      const at = frame(w, ROAD_LIFT + (area.net.clear(w.x, w.z) ? 0.15 : 0.02));
+      shirts.setMatrixAt(i, at);
+      bodies.setMatrixAt(i, at);
+      for (const side of [-1, 1]) {
+        const n = i * 2 + (side > 0 ? 1 : 0);
+        limb(legs, n, at, side * 0.1, 0.85, side * swing);
+        limb(arms, n, at, side * 0.245, 1.4, -side * swing * 0.7);
+        limb(hands, n, at, side * 0.245, 1.4, -side * swing * 0.7);
+      }
+      shadow(carCount + i, at, 0.8, 0.8);
     });
-    cars.instanceMatrix.needsUpdate = people.instanceMatrix.needsUpdate = true;
-  };
-}
-
-// Marks the next customer: a tall light, a painted patch by the kerb and a waiting neighbour.
-export function createMarker(scene, street) {
-  const group = new THREE.Group();
-  const glow = new THREE.MeshBasicMaterial({ color: '#ffd23f', transparent: true, opacity: 0.45, fog: false, depthWrite: false });
-  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 14, 12, 1, true), glow);
-  const patch = new THREE.Mesh(box, glow);
-  const person = new THREE.Group();
-  PERSON_PARTS.forEach((local, i) => {
-    const mesh = new THREE.Mesh(box, new THREE.MeshLambertMaterial({ color: ['#33343a', '#e8e4d8', '#c99a75'][i] }));
-    local.decompose(mesh.position, mesh.quaternion, mesh.scale);
-    person.add(mesh);
-  });
-  group.add(beacon, patch, person);
-  scene.add(group);
-
-  return (customer) => {
-    group.visible = !!customer;
-    if (!customer) return;
-    const { s, side } = customer;
-    const at = (offset, lift) => { const p = street.at(s, offset); return [p.x, p.y + lift, p.z]; };
-    const p = street.at(s);
-    beacon.position.set(...at(side * 4.6, 7));
-    patch.position.set(...at(side * 3.1, 0.04));
-    patch.rotation.y = Math.atan2(-p.tx, -p.tz);
-    patch.scale.set(1.6, 0.02, 6);
-    person.position.set(...at(side * 4.5, 0.06));
+    for (const mesh of [...fleets.flatMap((f) => f.parts), shirts, bodies, legs, arms, hands, shade])
+      mesh.instanceMatrix.needsUpdate = true;
   };
 }
