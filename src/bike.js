@@ -3,7 +3,7 @@ import { BIKE, ROAD } from './config.js';
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 export const EDGE = ROAD.halfWidth - 0.4;
 
-export function newBike(street, s = 8, offset = 1.8) {
+export function newBike(street, s = 8, offset = 3.1) {
   const p = street.at(s, offset);
   return { x: p.x, z: p.z, s, offset, heading: Math.atan2(-p.tx, -p.tz) + 0, speed: 0, steer: 0 };
 }
